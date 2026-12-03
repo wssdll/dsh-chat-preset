@@ -68,20 +68,6 @@ DSH 默认的预设是给干活设计的：几十个工具链、几千 Token 的
 
 目前市场上的类似插件，要么没有屏蔽工具链，要么不支持搜索和附件。
 
-## 它做了什么
-
-`cordis.patch.yml` 是核心预设文件：
-
-- `dsh-persona`，`complete: true`：整段人设即全部系统提示，其他身份、后缀、工具引导段落一律不注入
-- `includeRuntimeContext: false`：关闭运行环境上下文，聊天模式用不上
-- `dsh-tool-web`：`web_search` + `web_fetch`：官方自带的搜索工具和网页解析工具
-- `dsh-tool-fs`：只开 `read` 与 `read_image`，`write`、`edit`、`apply_patch` 全部关闭。读文件走 `ctx.fs`，和标准模式同一个 seam，路径由 Host 解析，不受工作区限制
-
-本插件自带的补丁：
-
-- `plugins/clock.js`：每小时注入一行 `当前时间：2026/11/21 23:41（周六）`。官方的 `dsh-time-context` 每次注入三行技术描述（turn/step 编号、时区策略、距上条消息的耗时），实测会让模型把注意力放在时间戳上，所以换成了这一行纯事实。
-- `plugins/no-cwd.js`：去掉工作目录的 system-reminder。`dsh-working-directory` 把这条注册成 `required: true`，`complete: true` 和 `includeRuntimeContext: false` 都拦不住它，只能在预设作用域里注册一个同名空条目把它遮掉。工作目录服务本身照常运行，其他模式不受影响。
-- `plugins/guard-tools.js` 屏蔽工具的脚本，自动生效，不需要任何配置。它只对 `chatmode` 预设的会话有效，其他预设完全不受影响。注意：此脚本只能屏蔽全局工具，对「作用域内注册」的工具无效，详情见下面的「和其他插件共存」。
 
 ## 高级设置
 
@@ -101,6 +87,23 @@ DSH 默认的预设是给干活设计的：几十个工具链、几千 Token 的
 ```
 - 修改后需要重启 DSH 客户端。
 - 修改对于旧会话同样生效。但有时候模型可能会不去检查工具，而是根据记忆回答或调用，最好加以提示。
+
+
+
+## 它做了什么
+
+`cordis.patch.yml` 是核心预设文件：
+
+- `dsh-persona`，`complete: true`：整段人设即全部系统提示，其他身份、后缀、工具引导段落一律不注入
+- `includeRuntimeContext: false`：关闭运行环境上下文，聊天模式用不上
+- `dsh-tool-web`：`web_search` + `web_fetch`：官方自带的搜索工具和网页解析工具
+- `dsh-tool-fs`：只开 `read` 与 `read_image`，`write`、`edit`、`apply_patch` 全部关闭。读文件走 `ctx.fs`，和标准模式同一个 seam，路径由 Host 解析，不受工作区限制
+
+本插件自带的补丁：
+
+- `plugins/clock.js`：每小时注入一行 `当前时间：2026/11/21 23:41（周六）`。官方的 `dsh-time-context` 每次注入三行技术描述（turn/step 编号、时区策略、距上条消息的耗时），实测会让模型把注意力放在时间戳上，所以换成了这一行纯事实。
+- `plugins/no-cwd.js`：去掉工作目录的 system-reminder。`dsh-working-directory` 把这条注册成 `required: true`，`complete: true` 和 `includeRuntimeContext: false` 都拦不住它，只能在预设作用域里注册一个同名空条目把它遮掉。工作目录服务本身照常运行，其他模式不受影响。
+- `plugins/guard-tools.js` 屏蔽工具的脚本，自动生效，不需要任何配置。它只对 `chatmode` 预设的会话有效，其他预设完全不受影响。注意：此脚本只能屏蔽全局工具，对「作用域内注册」的工具无效，详情见下面的「和其他插件共存」。
 
 
 ## 和其他插件共存
@@ -161,7 +164,7 @@ DSH 的工具分两层注册：
 
 工具限制用到的 `agent-preset/selected`、`tools.restrict()`、`tools/change` 三个接口属于工具层，不在应用层的升级指南覆盖范围内。`v0.2.1-rc.2` 引入了 `ResolvedToolSet` 并重构了工具声明时序，所以更早的 0.2.0 版本不保证可用，版本下限就定在这里。
 
-### DSH-Go 支持
+## DSH-Go 支持
 
 在 [DSH-Go](https://github.com/ccch1mneyyy/dsh-Go) 的本机引擎里，用它的「终端」执行（App 启动引擎用的 profile 是 `web`）：
 

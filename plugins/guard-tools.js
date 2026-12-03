@@ -250,6 +250,40 @@ function narrow(ctx, agent, writer, allowed, bookkeeping) {
   }
 }
 
+/**
+ * Lift the mask this plugin installed on an agent, if any.
+ *
+ * `restrict()` returns a disposer and the mask lives as long as the agent does,
+ * so it does NOT disappear when the user picks another preset: switching
+ * 「聊天模式」→「标准模式」 in the same session keeps the old allow list installed and
+ * the standard preset then runs with four tools. Measured in
+ * `session-8f1f640b` (standard → chatmode → standard): the final selection was
+ * `standard` and `request/header` still carried exactly the four ALLOWED names.
+ *
+ * The `applied` entry is dropped before disposing on purpose: the disposer emits
+ * `tools/change`, which re-enters `narrow`, and a still-recorded mask would make
+ * that path reinstall what we just removed.
+ *
+ * @param {any} ctx
+ * @param {any} agent
+ * @param {{state: WeakMap, applied: WeakMap, inside: WeakSet}} bookkeeping
+ */
+function release(ctx, agent, bookkeeping) {
+  const { state, applied } = bookkeeping
+  if (!agent || typeof agent !== 'object') return
+  const previous = applied.get(agent)
+  if (previous === undefined) return
+  applied.delete(agent)
+  state.delete(agent)
+  try {
+    previous.dispose?.()
+  } catch (error) {
+    ctx.logger?.error?.(
+      `[chat] could not lift the tool whitelist for ${agent?.session?.id ?? 'agent'}: ${error?.message ?? error}`,
+    )
+  }
+}
+
 /** The one-line explanation injected into a session whose mask is degraded. */
 function noticeText(info) {
   const why = info.detail ? `（${info.detail}）` : ''
@@ -294,9 +328,19 @@ export function apply(ctx, config) {
   // Sessions already told that their mask is degraded; one notice per session.
   const told = new Set()
 
+  // Switching away from a guarded preset must lift the mask: `restrict()` lasts
+  // as long as the agent, so a stale allow list would follow the session into
+  // 「标准模式」 and quietly cap it at four tools. See `release` above.
   ctx.on('agent-preset/selected', (sessionId, agentPreset) => {
-    if (!PRESETS.includes(agentPreset ?? '')) return
     const agent = bySession.get(String(sessionId))
+    if (!PRESETS.includes(agentPreset ?? '')) {
+      pending.delete(String(sessionId))
+      if (agent) {
+        guarded.delete(agent)
+        release(ctx, agent, bookkeeping)
+      }
+      return
+    }
     if (agent) narrowOne(agent)
     else pending.add(String(sessionId))
   })
@@ -304,13 +348,27 @@ export function apply(ctx, config) {
   ctx.on('agent/created', function created({ agent }) {
     const sessionId = agent?.session?.id
     const preset = presetOf(agent, ctx.get?.('agentPresets'))
+    // Forget any selection that was queued before this agent existed: the
+    // durable event log already says which preset won, and that is what
+    // `presetOf` reads. Acting on `pending` alone was a bug: picking
+    // 「聊天模式」 and then going back to 「标准模式」 before the first turn left
+    // the session id in `pending`, so the mask was installed at creation for a
+    // session that had since chosen standard — and nothing ever lifted it.
+    // Measured in `session-8f1f640b`: final preset `standard`, request carried
+    // only the four whitelisted tools.
     if (sessionId !== undefined) {
       bySession.set(String(sessionId), agent)
-      if (pending.delete(String(sessionId))) narrowOne(agent)
     }
-    if (PRESETS.includes(preset ?? '')) {
+    // `pending` is only a fallback for a creation whose log could not be read:
+    // if the durable selection is readable it is authoritative, and a selection
+    // that has since gone back to standard must not be re-applied.
+    const queued = sessionId !== undefined && pending.delete(String(sessionId))
+    const chat = preset === undefined ? queued : PRESETS.includes(preset)
+    if (chat) {
       narrowOne(agent)
       guarded.add(agent)
+    } else {
+      release(ctx, agent, bookkeeping)
     }
   })
 
@@ -353,6 +411,12 @@ export function apply(ctx, config) {
     if (chat) {
       narrowOne(agent, this)
       guarded.add(agent)
+    } else {
+      // Second line of defence for a switch whose event we did not see (a
+      // resumed session, say): the mask must not outlive the preset that asked
+      // for it.
+      guarded.delete(agent)
+      release(ctx, agent, bookkeeping)
     }
     const decision = await next()
     if (!chat || decision?.kind === 'reject') return decision
